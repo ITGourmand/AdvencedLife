@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Game of Life Infini - Multi Types</title>
+<style>
+body { margin:0; overflow:hidden; background:#000; }
+canvas { display:block; }
+button, select { position:absolute; top:10px; left:10px; z-index:10; margin-right:5px;}
+select { left:70px; }
+</style>
+</head>
+<body>
+<button id="toggleBtn">Play</button>
+<select id="typeSelect">
+  <option value="neutral">Neutral</option>
+  <option value="herbivore">Herbivore</option>
+  <option value="carnivore">Carnivore</option>
+  <option value="water">Water</option>
+</select>
+<canvas id="canvas"></canvas>
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+const toggleBtn = document.getElementById("toggleBtn");
+const typeSelect = document.getElementById("typeSelect");
+
+// Grille infinie stockée dans un Map { "x,y" => {type:"..."} }
+let aliveCells = new Map();
+
+// Etat simulation
+let running = false;
+
+// Vue (caméra)
+let offsetX = 0;
+let offsetY = 0;
+let zoom = 20; // pixels par cellule
+
+// Drag
+let isDragging = false;
+let dragStart = {x:0, y:0};
+let dragOffsetStart = {x:0, y:0};
+
+// Utils
+function key(x,y){ return `${x},${y}`; }
+function parseKey(k){ return k.split(',').map(Number); }
+
+// Dessin
+function drawGrid(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+
+    // Dessiner les cellules
+    aliveCells.forEach((cell, k)=>{
+        const [x,y] = parseKey(k);
+        const screenX = (x - offsetX) * zoom;
+        const screenY = (y - offsetY) * zoom;
+        if(screenX+zoom < 0 || screenX>canvas.width || screenY+zoom<0 || screenY>canvas.height) return;
+
+        switch(cell.type){
+            case "neutral": ctx.fillStyle="#888"; break;
+            case "herbivore": ctx.fillStyle="#0f0"; break;
+            case "carnivore": ctx.fillStyle="#f00"; break;
+            case "water": ctx.fillStyle="#00f"; break;
+        }
+        ctx.fillRect(screenX, screenY, zoom, zoom);
+    });
+
+    // Dessiner la grille alignée
+    ctx.strokeStyle = "rgba(255,255,255,0.1)";
+    const startX = - (offsetX % 1) * zoom;
+    const startY = - (offsetY % 1) * zoom;
+    const cols = Math.ceil(canvas.width / zoom);
+    const rows = Math.ceil(canvas.height / zoom);
+
+    for(let i=0;i<=cols;i++){
+        const x = startX + i*zoom;
+        ctx.beginPath();
+        ctx.moveTo(x,0);
+        ctx.lineTo(x,canvas.height);
+        ctx.stroke();
+    }
+    for(let j=0;j<=rows;j++){
+        const y = startY + j*zoom;
+        ctx.beginPath();
+        ctx.moveTo(0,y);
+        ctx.lineTo(canvas.width,y);
+        ctx.stroke();
+    }
+}
+
+// Calcul prochaine génération
+function nextGen(){
+    const neighborCount = new Map();
+
+    // Compter voisins par type
+    aliveCells.forEach((cell, k)=>{
+        const [x,y] = parseKey(k);
+        for(let dx=-1; dx<=1; dx++){
+            for(let dy=-1; dy<=1; dy++){
+                if(dx===0 && dy===0) continue;
+                const nk = key(x+dx,y+dy);
+                if(!neighborCount.has(nk)) neighborCount.set(nk, {neutral:0, herbivore:0, carnivore:0, water:0});
+                neighborCount.get(nk)[cell.type]++;
+            }
+        }
+    });
+
+    const newAlive = new Map();
+
+    // Vérifier toutes les cases à considérer
+    const allKeys = new Set([...neighborCount.keys(), ...aliveCells.keys()]);
+
+    allKeys.forEach(k=>{
+        const current = aliveCells.get(k);
+        const counts = neighborCount.get(k) || {neutral:0, herbivore:0, carnivore:0, water:0};
+
+        const total = counts.neutral + counts.herbivore + counts.carnivore + counts.water;
+        // Eau
+        if(!current){
+            if(counts.water>=4){
+                newAlive.set(k,{type:"water"});
+            }
+        } else if(current.type==="water"){
+            if(counts.herbivore<=2){
+                newAlive.set(k,{type:"water"});
+            }
+        }
+		// Herbivore
+		if(!current){
+			if(counts.water >= 1 && counts.water <=3 && counts.herbivore >=1 && counts.carnivore <=1){
+				newAlive.set(k,{type:"herbivore"});
+			}
+		} else if(current.type==="herbivore"){
+			// Survie
+			if(counts.water >=1 && counts.water <=3 && counts.carnivore <=1){
+				newAlive.set(k,{type:"herbivore"});
+			}
+		}
+
+        // Carnivore
+		if(!current){
+			if(counts.herbivore >=2 && counts.herbivore <=4 && counts.carnivore >=1 && counts.herbivore <=3){
+				newAlive.set(k,{type:"carnivore"});
+			}
+		} else if(current.type==="carnivore"){
+			// Survie intelligente
+			// Si assez d'herbivores pour manger mais pas trop, il survit
+			if(counts.herbivore >=2 && counts.herbivore <=5){
+				newAlive.set(k,{type:"carnivore"});
+			}
+			if(counts.water >=1 && counts.water <=3 && counts.carnivore <=1 && counts.herbivore >=2){
+				newAlive.set(k,{type:"carnivore"});
+			}
+			// Sinon, le carnivore meurt (famine)
+		}
+
+        // Neutral (Game of Life classique)
+        if(!current){
+            if(counts.neutral ===3){
+                newAlive.set(k,{type:"neutral"});
+            }
+        } else if(current.type==="neutral"){
+            if(counts.neutral===2 || counts.neutral===3){
+                newAlive.set(k,{type:"neutral"});
+            }
+        }
+    });
+
+    aliveCells = newAlive;
+}
+
+// Events
+
+// Toggle pause/play
+toggleBtn.addEventListener("click", ()=>{
+    running = !running;
+    toggleBtn.textContent = running ? "Pause" : "Play";
+});
+
+// Toggle espace
+window.addEventListener("keydown", e=>{
+    if(e.code==="Space"){
+        running = !running;
+        toggleBtn.textContent = running ? "Pause" : "Play";
+    }
+});
+
+// Zoom avec molette
+canvas.addEventListener("wheel", e=>{
+    e.preventDefault();
+    const prevZoom = zoom;
+    if(e.deltaY <0) zoom *=1.1;
+    else zoom /=1.1;
+    zoom = Math.max(4, Math.min(zoom,100));
+
+    const mx = (e.offsetX/prevZoom + offsetX);
+    const my = (e.offsetY/prevZoom + offsetY);
+    offsetX = mx - e.offsetX/zoom;
+    offsetY = my - e.offsetY/zoom;
+
+    drawGrid();
+});
+
+let isPlacing = false;
+let placeMode = null; // "add" ou "remove"
+
+// Quand on appuie sur le clic gauche
+canvas.addEventListener("mousedown", e=>{
+    if(e.button===0){
+        if(running){
+            running=false; toggleBtn.textContent="Play";
+        }
+        const x = Math.floor(e.offsetX/zoom + offsetX);
+        const y = Math.floor(e.offsetY/zoom + offsetY);
+        const k = key(x,y);
+
+        // Déterminer le mode
+        if(aliveCells.has(k)){
+            placeMode = "remove";
+        } else {
+            placeMode = "add";
+        }
+
+        isPlacing = true;
+        applyPlaceMode(k); // appliquer une première fois
+        drawGrid();
+    }
+
+    if(e.button===2){
+        isDragging=true;
+        dragStart={x:e.clientX,y:e.clientY};
+        dragOffsetStart={x:offsetX,y:offsetY};
+    }
+});
+
+// Quand on bouge la souris
+canvas.addEventListener("mousemove", e=>{
+    if(isPlacing){
+        const x = Math.floor(e.offsetX/zoom + offsetX);
+        const y = Math.floor(e.offsetY/zoom + offsetY);
+        const k = key(x,y);
+        applyPlaceMode(k);
+        drawGrid();
+    }
+
+    if(isDragging){
+        const dx = (e.clientX - dragStart.x)/zoom;
+        const dy = (e.clientY - dragStart.y)/zoom;
+        offsetX = dragOffsetStart.x - dx;
+        offsetY = dragOffsetStart.y - dy;
+        drawGrid();
+    }
+});
+
+// Quand on relâche la souris
+canvas.addEventListener("mouseup", ()=>{
+    isPlacing=false;
+    placeMode=null;
+    isDragging=false;
+});
+canvas.addEventListener("mouseleave", ()=>{
+    isPlacing=false;
+    placeMode=null;
+    isDragging=false;
+});
+
+// Fonction qui applique le mode courant
+function applyPlaceMode(k){
+    if(placeMode==="add"){
+        aliveCells.set(k,{type:typeSelect.value});
+    } else if(placeMode==="remove"){
+        aliveCells.delete(k);
+    }
+}
+
+
+// Désactiver menu contextuel clic droit
+canvas.addEventListener("contextmenu", e=>e.preventDefault());
+
+// Loop
+function loop(){
+    if(running){
+        nextGen();
+        drawGrid();
+    }
+    requestAnimationFrame(loop);
+}
+
+// Initial draw
+drawGrid();
+loop();
+</script>
+</body>
+</html>
